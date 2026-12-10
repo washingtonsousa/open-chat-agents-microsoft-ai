@@ -1,0 +1,72 @@
+## Context
+
+- **MCP externo hoje:** `McpToolFactory` conecta por `HttpClientTransport` (`Endpoint = server.Url`, cabeçalhos de autenticação opcionais), a cada turno do chat, e entrega os `McpClientTool` direto em `ChatOptions.Tools`. O servidor é cadastrado manualmente na tela de Servidores MCP.
+- **Resultado de tool MCP:** no SDK `ModelContextProtocol.Core` 2.2.0, `McpClientTool.InvokeAsync` (via `AIFunction`) devolve um `JsonElement` com o **`CallToolResult` serializado** (lista `content` de blocos de texto, `isError` e `structuredContent` quando existir). O registry atual (`registry.tsx`) procura `type` no topo do JSON, o que funciona para as tools nativas (que devolvem o objeto direto) e **não** para um envelope MCP. O que chega ao stream AG-UI para uma tool externa foi observado na tarefa 2.4 (decisão 6).
+- **Registry de UI:** fechado, por `type` do conteúdo, com schema zod e fallback para `ToolActivity`; imagens e links só `https` (`safeHttpsUrl`).
+- **Armazenamento:** `IObjectStore` usa um único bucket configurado (`kb-documents`) com chaves por prefixo (`kb/...`, `chat/...`); a API exige autenticação por padrão (`RequireAuthorization` global).
+- **Restrições do usuário:** a máquina trava com modelos grandes, então tudo é medido com `llama3.2:3b`, uma chamada por vez, e o laboratório não deve pesar na stack padrão.
+
+Ver `proposal.md` para a motivação e o escopo.
+
+## Goals / Non-Goals
+
+**Goals:**
+- Dois MCPs de mock realistas, estáveis e offline, com tools amigáveis a modelos pequenos.
+- A tool devolve dados; o frontend decide a apresentação por tipos de domínio.
+- Imagens próprias, entregues pela plataforma sem afrouxar a regra https-only.
+- Subir só quando pedido (perfil `lab` do Compose).
+
+**Non-Goals:**
+- Identidade, sessão, carrinho, compra, agendamento ou qualquer estado entre chamadas.
+- Mapeamento configurável de campos para MCPs de terceiros (evolução futura; o registry de domínio é o passo atual).
+- Cadastrar os mocks automaticamente na plataforma, busca de imagens na web, painel de administração dos mocks.
+
+## Decisions
+
+1. **Serviços independentes em `mocks/`, fora da solução do backend.** `mocks/OpenChatAgents.Lab.Cars` e `mocks/OpenChatAgents.Lab.Shop` (ASP.NET Core, um MCP cada) e `mocks/OpenChatAgents.Lab.Common` (conversão tolerante de argumentos, cálculo de financiamento, envio de imagens ao MinIO), mais um projeto de testes. Cada mock só tem uma rota MCP, então a limitação "uma rota MCP por aplicação" do `ModelContextProtocol.AspNetCore` não se aplica. Alternativa descartada: virar tools built-in do backend, o que misturaria dados de demonstração com o produto e esconderia a prova de que a plataforma consome MCPs externos de verdade.
+2. **SQLite com EF Core, semeado na partida, em vez de Postgres.** Atende "base de dados com seed" sem contêiner extra e com ~0 MB de RAM adicionais, o que importa nesta máquina. O seed é código C# (listas de objetos) aplicado de forma idempotente por `id` estável. As tools usam `IDbContextFactory` e consultas só de leitura, nunca um `DbContext` com escopo, o que também contorna o bug de DI com escopo no hospedeiro HTTP do SDK. O banco fica num volume nomeado por mock.
+3. **MCP sem estado.** O transporte HTTP é configurado como sem sessão (opção `Stateless` do transporte; confirmar o nome exato na 2.2.0 na tarefa 2.1), porque a plataforma reconecta a cada turno. Nenhuma tool guarda estado.
+4. **Tools planas e tolerantes (lições do modelo de 3B).** Parâmetros escalares, todos com valor padrão, números aceitos como texto (`"150.000"` → 150000) e texto não numérico tratado como ausente, ids sempre texto, `compare_cars` recebe ids separados por vírgula, sempre um teto de itens (12), erros e "nada encontrado" como texto `Erro: ...`/orientação corrigível, nunca exceção. Resultado sem itens vira instrução ("relaxe os filtros"), porque lista vazia faz o modelo de 3B inventar.
+5. **Formato do resultado: dados de domínio em JSON no texto.** Cada tool devolve um objeto com `type` (`vehicle_list`, `product_list`, `financing_simulation`, `table`) e campos de domínio (`price` numérico, `image` = chave de ativo, `options` lista, `attributes` pares rótulo/valor). O mesmo texto é o que o modelo lê e o que o frontend renderiza, sem descrição de layout. O `structuredContent` do MCP **não será usado**: a verificação da tarefa 2.4 mostrou que o JSON no texto chega ao frontend e ao modelo sem duplicação, e os campos são enxutos (imagem é uma chave curta, não uma URL nem dados); as tools só devolvem texto.
+6. **Abertura do envelope MCP no frontend.** Observado na tarefa 2.4 (stack real, `llama3.2:3b`): o `TOOL_CALL_RESULT` de uma tool MCP externa chega com `content` = texto JSON de um **`TextContent`** (`{"text":"<nosso JSON>","annotations":null,"additionalProperties":null}`), e não o `CallToolResult` com `content[]`. O modelo recebeu os dados e respondeu com os números corretos, sem conteúdo duplicado. `parseGenerativeUi` passa a desembrulhar, antes de procurar o `type`: objeto com `text` (string) → parse desse texto; lista → primeiro elemento com `text`; envelope com `content[]` → `structuredContent` com `type` ou o primeiro texto (por precaução, caso o SDK mude). As tools nativas, que devolvem o objeto direto, não mudam. O que não for JSON de um tipo conhecido segue como cartão comum (`ToolActivity`).
+7. **Tipos de domínio no registry (decisão do usuário).** `vehicle_list` → `VehicleCard`, `product_list` → `ProductCard`, `financing_simulation` → `FinancingSummary`; cada um com schema zod (máximos: 12 itens, 20 opcionais, 12 atributos, textos truncados na exibição), recomendado reaproveitar o `CardList`/grid para o layout. O formato de dinheiro (`Intl.NumberFormat('pt-BR', BRL)`) fica no componente. O `table` de comparação reaproveita o `DataTable` existente (valores já como texto na tabela; é a única exceção a "dados puros" e fica restrita à comparação). A generalização (mapeamento por campo para MCPs de terceiros) está fora do escopo e não é bloqueada por esta decisão.
+8. **Imagens pela plataforma.** Cada mock inclui os arquivos de imagem e, na partida, envia os que faltam para o MinIO (mesmo bucket da plataforma) sob `lab/cars/...` e `lab/products/...`, com tolerância a falhas (aviso, sem derrubar o mock). O backend ganha uma rota anônima de leitura `GET /api/v1/lab-assets/{**key}` que valida a chave (regex de letras minúsculas, dígitos, `-`, `_` e `/` simples, prefixo `lab/` implícito, extensão jpg/jpeg/png/webp, sem `..`), lê por `IObjectStore.GetObjectStreamAsync`, define o `Content-Type` pela extensão, `Cache-Control` público de longa duração e `X-Content-Type-Options: nosniff`. A rota é anônima porque `<img>` não envia o `Authorization`; o risco é limitado a imagens públicas de demonstração e a validação de chave impede o acesso a `kb/` e `chat/`. O item carrega só a chave (`cars/civic-2022.jpg`); o frontend monta `BASE_URL + /api/v1/lab-assets/ + chave`, o que dispensa afrouxar o `safeHttpsUrl` e recusa URLs externas nesses tipos. Alternativas descartadas: lista de origens permitidas no front (afrouxa a segurança) e URLs externas (dependência de rede e privacidade).
+9. **Origem das imagens.** O seed precisa de fotos com licença que permita uso (por exemplo Wikimedia Commons) ou fornecidas por você. Baixar exige permissão explícita, então a tarefa 4.1 pede o aval antes de qualquer download e registra autor e licença num arquivo de atribuição em `mocks/`. Sem imagens, os cards seguem funcionando sem foto (requisito de ocultar a imagem).
+10. **Botão de compra sem ação.** `ProductCard` e `VehicleCard` mostram o botão sem `onClick` nem requisição, para a demonstração visual. Evolução futura (fora do escopo): reenviar um prompt ao chat.
+11. **Compose com perfil `lab`.** `mock-cars` e `mock-shop` sob `profiles: ["lab"]`, sem `ports:` no host, com healthcheck, dependendo do MinIO saudável apenas para o envio das imagens (sem `depends_on` bloqueante: se o MinIO atrasar, o mock inicia e tenta de novo em segundo plano uma vez). Os servidores são cadastrados pela tela existente com as URLs `http://mock-cars:8080/mcp` e `http://mock-shop:8080/mcp`, sem autenticação (rede interna).
+12. **Financiamento determinístico.** Tabela Price com taxa mensal fixa do mock (1,49% a.m., documentada), arredondamento a centavos, validação de entrada (>= 0 e < preço) e prazo de 6 a 72 parcelas; mesma entrada, mesmo resultado, para o modelo poder explicar os números.
+13. **Medição.** Com `llama3.2:3b`, uma chamada por vez, medir jornadas curtas ("um SUV até 150 mil", "compare esses dois", "simule 48x com 30 mil de entrada", "um fone bluetooth até 300 reais"): taxa de chamada da tool certa, argumentos válidos, cards exibidos, e quanto o texto do modelo repete ou inventa preços. Registrar na seção de resultados e ajustar apenas descrições das tools se preciso.
+
+## Risks / Trade-offs
+
+- [O modelo de 3B inventa preços e opcionais no texto, ao lado de cards corretos] → os cards são a fonte confiável; a descrição das tools pede para não repetir a lista; documentar como limitação.
+- [O envelope MCP duplica conteúdo para o modelo, aumentando o contexto] → a verificação 2.4 mede; mitigação: resultados enxutos (máximo de 12 itens, chaves curtas) e, se necessário, omitir campos pesados do texto.
+- [Rota anônima de imagens] → só prefixo `lab/`, regex estrita, extensões e tamanho limitados, sem listagem de diretório; nenhuma chave vem do modelo (o frontend só monta URLs de chaves que passam na mesma regex).
+- [Modelo não encadeia `search_cars` → `get_car`] → o resultado da busca já traz o suficiente para o card; `get_car` é opcional e o `simulate_financing` recebe o id que a busca devolveu.
+- [Licença das imagens] → atribuição registrada; sem imagens o resultado continua válido.
+- [Duplicação entre os dois mocks] → mitigada pelo projeto comum; o que sobra de repetição é do seed e das tools.
+- [SQLite em volume com múltiplas instâncias] → um único contêiner por mock e acesso só de leitura depois do seed.
+
+## Migration Plan
+
+Sem migração do banco da plataforma. Subir com `docker-compose --profile lab up -d --build`, cadastrar os dois servidores na tela de Servidores MCP, anexar ao agente. Reversão: parar o perfil; a plataforma não depende dos mocks (um servidor MCP indisponível é ignorado com aviso). A rota de ativos permanece inofensiva sem objetos em `lab/`.
+
+## Open Questions
+
+- ~~Origem das imagens~~ Resolvido na 4.1: fotos de licença livre do Wikimedia Commons, baixadas com autorização explícita do usuário (miniaturas de 500 px, ~3 MB no total), com autor e licença em `mocks/ATTRIBUTION.md`; 3 produtos (smartphones e liquidificador) ficaram com placeholder gerado por `mocks/tools/gen_placeholders.py` e algumas fotos são só aproximadas (ex.: o Corolla é um painel de combustível, a Hilux é de uma viatura de bombeiros). Para trocar uma foto basta substituir o arquivo mantendo o nome (a chave do seed).
+
+## Resultados da verificação
+
+**Ambiente:** stack real (Compose, perfil `lab`), backend em 8090, `llama3.2:3b` via Ollama no host, uma chamada por vez, cada pedido em sessão nova (`/chat/agui`), agente de teste com os dois servidores.
+
+**Rodada 1 (mocks sem as correções abaixo): 8 de 11 pedidos terminaram com resultado válido** (o financiamento por nome já tinha sido corrigido antes, na primeira tentativa pelo navegador). Falhas: `brand:"null"` (texto) filtrou tudo e devolveu "nenhum carro" (e não havia filtro de câmbio para "automáticos"); `compare_cars` com ids inventados (`car-a,car-b`); `check_stock` com o nome do produto no lugar do id. Em uma conversa longa (várias jornadas na mesma sessão) o modelo também deixou de chamar a tool e inventou produtos e preços; em sessão nova o mesmo pedido funcionou.
+
+**Correções (só tolerância e descrições, sem mudar contratos):** o texto `"null"`/`none`/`undefined` vale como argumento omitido (`ToolArgs.ToText`); `transmission` virou filtro de `search_cars`; `simulate_financing`, `compare_cars` (`ids` com nomes separados por vírgula), `get_car`, `get_product` e `check_stock` aceitam o nome quando identifica um único item (prefere marca + modelo exatos, então "Toyota Corolla" não casa com "Corolla Cross"); a busca de produtos ignora palavras vazias ("quero um… até 500 reais") e, se nenhum produto tem todas as palavras, aceita os que casam com alguma, por relevância; `compare_cars` pede para não inventar ids.
+
+**Rodada 2: 11 de 11 pedidos com a tool certa e resultado válido** (carros: busca com `max_price`, marca, `fuel`+`transmission`+`max_price`, comparação por nomes → `table`, financiamento por nome → `financing_simulation`, modelo+marca; produtos: busca, categoria + preço, consulta de estoque por nome, categoria). Limitações que continuam:
+- O modelo ignora filtros que o pedido sugere mas não nomeia como parâmetro: "SUV" não virou `body:"suv"` e "fone bluetooth até 500 reais" chegou a omitir o `query` numa das rodadas (voltaram itens sem relação com o fone, ordenados por avaliação). Os cards mostram o que a tool devolveu, então o resultado é correto para a chamada feita, só não é o pedido.
+- Em 9 de 11 respostas o texto repete preços e itens ao lado dos cards (a descrição pede para não repetir; o 3B ignora). Os valores citados batiam com os dados nas amostras lidas; na primeira tentativa de financiamento, depois de um `Erro:`, o modelo inventou números (juros, imposto) sem chamar a tool de novo.
+- Com `Erro:` o modelo tende a pedir desculpas e reformular, às vezes inventando; por isso as tools aceitam o nome além do id.
+
+**Interface (navegador, stack real):** busca de carros renderiza cards com foto (500 px, via `/api/v1/lab-assets`), preço em reais, câmbio/combustível/cor, opcionais com "+N" e botão Comprar sem ação; simulação mostra foto, "36x de R$ 4.327,46", entrada, financiado, taxa e total; produtos mostram avaliação, preço, preço anterior riscado, atributos e "Indisponível" (botão desabilitado). Com resultados sintéticos injetados: nome com `<b>`/`<img onerror>` aparece como texto (nenhum elemento HTML criado), imagem com URL externa e chave com `..` não renderizam, imagem inexistente some sem deixar lacuna, produto sem avaliação/atributos omite os campos; `show_cards` nativo continua como cartão e `check_stock` (JSON sem `type`) continua como cartão de atividade. Comparação (`table`) foi verificada só no nível da API (tipo `table` devolvido), reaproveitando o `DataTable` já testado.
+

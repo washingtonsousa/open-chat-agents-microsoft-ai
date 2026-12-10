@@ -16,3 +16,7 @@ Thumbs.db
 # IDE
 .vscode/
 .idea/
+
+# Mocks do laboratório (SQLite local de execução sem Docker)
+mocks/**/data/
+*.tsbuildinfo

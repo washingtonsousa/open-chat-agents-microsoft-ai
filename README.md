@@ -108,7 +108,7 @@ A forma mais simples é via Docker Compose (sobe Postgres, Weaviate, MinIO, Rabb
 docker-compose up --build
 ```
 
-O backend aplica as migrações do EF Core automaticamente na inicialização, cria o usuário `admin` com senha `1234` (se ainda não existir nenhum usuário) e o `minio-init` configura o bucket e a notificação AMQP do MinIO para o RabbitMQ. Ollama deve estar rodando no host (`host.docker.internal:11434`).
+O backend aplica as migrações do EF Core automaticamente na inicialização, cria o usuário `admin` com senha `1234` (se ainda não existir nenhum usuário) e o `searxng` (busca na web, só rede interna) sobe junto e o `minio-init` configura o bucket e a notificação AMQP do MinIO para o RabbitMQ. Ollama deve estar rodando no host (`host.docker.internal:11434`).
 
 > **Notas de porta:** a `8090` (backend), `8085` (Weaviate REST) e outras foram escolhidas para não colidir com serviços já rodando nesta máquina (ex. Portainer na `8000`, WordPress na `8080`) — ajuste no `docker-compose.yml` se necessário.
 
@@ -136,6 +136,16 @@ Backend em `http://localhost:8090`, frontend em `http://localhost:3000`.
 
 ---
 
+## Laboratório de mocks MCP (opcional)
+
+Dois servidores MCP fictícios para experimentar jornadas com cards no chat: **carros** (`search_cars`, `get_car`, `compare_cars`, `simulate_financing`; 24 veículos) e **loja online** (`search_products`, `get_product`, `check_stock`; 36 produtos em 7 categorias). Cada um é um serviço ASP.NET Core em `mocks/` com SQLite semeado na partida, sem estado de usuário nem carrinho (o botão Comprar não tem ação). Ficam no perfil `lab` do Compose, sem porta publicada no host:
+
+```bash
+docker-compose --profile lab up -d --build mock-cars mock-shop
+```
+
+Depois cadastre em **Servidores MCP** (sem autenticação) `http://mock-cars:8080/mcp` e `http://mock-shop:8080/mcp` e anexe ao agente. As imagens do seed (fotos do Wikimedia Commons, créditos em `mocks/ATTRIBUTION.md`) são enviadas ao MinIO sob `lab/` na partida e servidas pelo backend em `GET /api/v1/lab-assets/{chave}` (rota anônima, só `lab/`). O financiamento é uma simulação ilustrativa pela tabela Price, taxa fixa de 1,49% a.m., 6 a 72 parcelas. Testes: `cd mocks && dotnet test`. Detalhes e limitações medidas com modelos pequenos em `spec.md` (7.7.3).
+
 ## Login
 
 Primeiro acesso: usuário **admin**, senha **1234** — o sistema obriga a troca de senha no primeiro login. Só o admin pode cadastrar novos usuários (`/admin/users`); uma vez logado, qualquer usuário pode criar agentes e bases de conhecimento, que são públicos e visíveis para todos.
@@ -156,6 +166,8 @@ Todas em `AppSettings` (backend e worker), com variáveis de ambiente usando `__
 | `AppSettings:RabbitMq` | `HostName`, `ExchangeName`, `QueueName` | Fila de ingestão |
 | `AppSettings:Weaviate` | `RestEndpoint`, `RestPort`, `GrpcEndpoint`, `GrpcPort` | Banco vetorial |
 | `AppSettings:Argon2` | `MemoryKb`, `Iterations`, `Parallelism` | Custo do hash de senha |
+| `AppSettings:SkillSources` | `GitHubToken` (opcional), `CacheMinutes` (10), `MaxFileBytes` (102400), `MaxSkillsPerSource` (50) | Importação/catálogo de skills do GitHub; o token só é enviado a `api.github.com` e eleva o limite de requisições |
+| `AppSettings:WebSearch` | `BaseUrl` (`http://searxng:8080`, só configuração), `MaxResults` (6, teto 10), `TimeoutSeconds` (8), `Language` (`pt-BR`), `MaxResponseBytes` (524288) | Busca na web com cards e miniaturas via SearXNG (container `searxng` no compose, sem porta no host) |
 
 ### Frontend — `frontend/.env.local`
 
