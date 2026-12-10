@@ -213,6 +213,59 @@ services:
       LANGFUSE_INIT_USER_NAME: admin
       LANGFUSE_INIT_USER_PASSWORD: "37fcb22760bb6049"
 
+  searxng:
+    image: searxng/searxng:latest
+    # Sem "ports": acessível só pela rede interna do Compose (http://searxng:8080).
+    environment:
+      SEARXNG_SECRET: "chat-agents-searxng-internal-secret-change-me"
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://localhost:8080/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # Laboratório de mocks MCP (perfil "lab"): docker-compose --profile lab up -d --build mock-cars mock-shop
+  # Sem "ports": só a rede interna (http://mock-cars:8080/mcp, http://mock-shop:8080/mcp); cadastre pela tela Servidores MCP.
+  mock-cars:
+    profiles: ["lab"]
+    build:
+      context: ./mocks
+      dockerfile: OpenChatAgents.Lab.Cars/Dockerfile
+    volumes:
+      - mock_cars_data:/data
+    environment:
+      Lab__DbPath: "/data/cars.db"
+      Lab__Minio__Endpoint: "minio:9000"
+      Lab__Minio__AccessKey: "minioadmin"
+      Lab__Minio__SecretKey: "minioadmin"
+      Lab__Minio__Bucket: "kb-documents"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /healthz HTTP/1.0\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q 200"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  mock-shop:
+    profiles: ["lab"]
+    build:
+      context: ./mocks
+      dockerfile: OpenChatAgents.Lab.Shop/Dockerfile
+    volumes:
+      - mock_shop_data:/data
+    environment:
+      Lab__DbPath: "/data/shop.db"
+      Lab__Minio__Endpoint: "minio:9000"
+      Lab__Minio__AccessKey: "minioadmin"
+      Lab__Minio__SecretKey: "minioadmin"
+      Lab__Minio__Bucket: "kb-documents"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /healthz HTTP/1.0\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q 200"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
   backend:
     build: ./backend
     ports:
@@ -237,6 +290,7 @@ services:
       AppSettings__Weaviate__RestPort: "8080"
       AppSettings__Weaviate__GrpcEndpoint: "weaviate"
       AppSettings__Weaviate__GrpcPort: "50051"
+      AppSettings__WebSearch__BaseUrl: "http://searxng:8080"
       AppSettings__Telemetry__Enabled: "true"
       AppSettings__Telemetry__OtlpEndpoint: "http://langfuse-web:3000/api/public/otel"
       AppSettings__Telemetry__LangfusePublicKey: "pk-lf-228513a470bbd3f458d52d4fdf5110c4"
@@ -300,6 +354,8 @@ volumes:
   minio_data:
   dataprotection_keys:
   agent_filesystem:
+  mock_cars_data:
+  mock_shop_data:
   langfuse_postgres_data:
   langfuse_clickhouse_data:
   langfuse_clickhouse_logs:
