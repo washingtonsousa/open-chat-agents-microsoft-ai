@@ -5,5 +5,5 @@ namespace OpenChatAgents.Domain.Abstractions;
 
 public interface IChatAgentFactory
 {
-    IAsyncEnumerable<string> StreamAsync(Agent agent, IEnumerable<ChatMessage> messages, Guid userId);
+    IAsyncEnumerable<ChatResponseUpdate> StreamAsync(Agent agent, IEnumerable<ChatMessage> messages, Guid userId);
 }

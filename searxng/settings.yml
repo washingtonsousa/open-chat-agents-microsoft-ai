@@ -1,0 +1,16 @@
+# SearXNG interno do Open Chat Agents: só acessível pela rede do Docker Compose (sem porta no host).
+use_default_settings: true
+
+server:
+  # A chave vem da variável SEARXNG_SECRET (o SearXNG não inicia com a chave padrão).
+  secret_key: "overridden-by-env"
+  # Uso interno e individual: sem limitador de requisições.
+  limiter: false
+  image_proxy: false
+
+search:
+  # O backend consome o formato JSON.
+  formats:
+    - html
+    - json
+  safe_search: 0

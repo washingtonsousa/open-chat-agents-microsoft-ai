@@ -43,7 +43,7 @@ public class ChatAgentFactory(IOptions<AppOptions> options, IMcpToolFactory mcpT
             .Build();
     }
 
-    public async IAsyncEnumerable<string> StreamAsync(Agent agent, IEnumerable<ChatMessage> messages, Guid userId)
+    public async IAsyncEnumerable<ChatResponseUpdate> StreamAsync(Agent agent, IEnumerable<ChatMessage> messages, Guid userId)
     {
         var context = new BuiltInToolContext(userId);
 
@@ -84,10 +84,30 @@ public class ChatAgentFactory(IOptions<AppOptions> options, IMcpToolFactory mcpT
             }
 
             var aiAgent = Build(agent, tools);
-            await foreach (var update in aiAgent.RunStreamingAsync(messages))
+            // O update do agente não traz MessageId; sem um id estável por segmento, consumidores
+            // tratam cada token como uma mensagem nova. Um novo segmento começa após resultados de tools.
+            var segmentId = Guid.NewGuid().ToString("N");
+
+            await foreach (var agentUpdate in aiAgent.RunStreamingAsync(messages))
             {
-                if (!string.IsNullOrEmpty(update.Text))
-                    yield return update.Text;
+                var update = agentUpdate.AsChatResponseUpdate();
+
+                // Raciocínio do modelo nunca foi exposto ao usuário; mantém assim.
+                for (var i = update.Contents.Count - 1; i >= 0; i--)
+                {
+                    if (update.Contents[i] is TextReasoningContent)
+                        update.Contents.RemoveAt(i);
+                }
+
+                if (update.Contents.Count == 0)
+                    continue;
+
+                if (update.Contents.Any(c => c is FunctionResultContent))
+                    segmentId = Guid.NewGuid().ToString("N");
+                else
+                    update.MessageId ??= segmentId;
+
+                yield return update;
             }
         }
         finally

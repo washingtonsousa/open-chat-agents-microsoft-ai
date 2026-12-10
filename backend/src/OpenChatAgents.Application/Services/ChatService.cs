@@ -12,8 +12,6 @@ using Models = OpenChatAgents.Domain.Models;
 
 namespace OpenChatAgents.Application.Services;
 
-public record SseEvent(string Event, object Data);
-
 public class ChatService(
     IMessageRepository messageRepo,
     SessionService sessionService,
@@ -32,7 +30,7 @@ public class ChatService(
         - Se não souber a resposta, diga que não sabe ao invés de inventar.
         """;
 
-    public async IAsyncEnumerable<SseEvent> StreamMessageAsync(Guid sessionId, string userInput, Guid userId, string? imageBase64 = null, string? imageContentType = null)
+    public async IAsyncEnumerable<ChatStreamEvent> StreamMessageAsync(Guid sessionId, string userInput, Guid userId, string? imageBase64 = null, string? imageContentType = null, IReadOnlyList<Models.Skill>? turnSkills = null)
     {
         // Tags reconhecidas pelo Langfuse para agrupar traces nas telas de Sessions/Users.
         // Marcadas no span raiz (o da requisição HTTP, instrumentado pelo AddAspNetCoreInstrumentation)
@@ -59,8 +57,8 @@ public class ChatService(
             await objectStore.PutObjectAsync(imageObjectKey, imageStream, imageBytes.Length, imageContentType);
         }
 
-        var userMessage = await messageRepo.CreateAsync(sessionId, Models.MessageRole.User, userInput, imageObjectKey, imageContentType);
-        yield return new SseEvent("user_message", MessageResponse.FromEntity(userMessage));
+        var userMessage = await messageRepo.CreateAsync(sessionId, Models.MessageRole.User, userInput, imageObjectKey, imageContentType, turnSkills?.Select(s => s.Name).ToList());
+        yield return new UserMessageStored(MessageResponse.FromEntity(userMessage));
 
         string fullContent;
         var blocked = moderation.ContainsProfanity(userInput);
@@ -69,7 +67,7 @@ public class ChatService(
         if (blocked)
         {
             fullContent = moderation.GetViolationResponse();
-            yield return new SseEvent("chunk", new { content = fullContent });
+            yield return new ModelUpdate(new ChatResponseUpdate(ChatRole.Assistant, fullContent));
         }
         else
         {
@@ -108,18 +106,27 @@ public class ChatService(
             if (retrievedContext is not null)
                 messages.Insert(0, new ChatMessage(ChatRole.System, retrievedContext));
 
+            // Skills invocadas neste turno (paleta "/"): valem só para esta mensagem, pois o histórico
+            // é remontado do banco a cada turno. As já anexadas ao agente não são injetadas de novo.
+            var attachedIds = (session.Agent?.SkillLinks ?? []).Select(l => l.SkillId).ToHashSet();
+            var toInject = (turnSkills ?? []).Where(s => !attachedIds.Contains(s.Id)).ToList();
+            for (var i = toInject.Count - 1; i >= 0; i--)
+                messages.Insert(0, new ChatMessage(ChatRole.System, $"## Skill: {toInject[i].Name}\n{toInject[i].Content}"));
+
             var sb = new StringBuilder();
-            await foreach (var token in chatAgentFactory.StreamAsync(effectiveAgent, messages, userId))
+            await foreach (var update in chatAgentFactory.StreamAsync(effectiveAgent, messages, userId))
             {
-                sb.Append(token);
-                yield return new SseEvent("chunk", new { content = token });
+                sb.Append(update.Text);
+                yield return new ModelUpdate(update);
             }
             fullContent = sb.ToString();
         }
 
         var assistantMessage = await messageRepo.CreateAsync(sessionId, Models.MessageRole.Assistant, fullContent);
-        yield return new SseEvent("done", MessageResponse.FromEntity(assistantMessage));
+        yield return new AssistantMessageStored(MessageResponse.FromEntity(assistantMessage));
     }
+
+    public async Task EnsureSessionAsync(Guid sessionId) => await sessionService.GetSessionAsync(sessionId);
 
     public async Task<List<Models.Message>> GetHistoryAsync(Guid sessionId)
     {

@@ -17,6 +17,8 @@ using OpenChatAgents.Infrastructure.Data;
 using OpenChatAgents.Infrastructure.Mcp;
 using OpenChatAgents.Infrastructure.Persistence;
 using OpenChatAgents.Infrastructure.Security;
+using OpenChatAgents.Infrastructure.Skills;
+using OpenChatAgents.Infrastructure.WebSearch;
 using OpenChatAgents.Infrastructure.Storage;
 using OpenChatAgents.Infrastructure.Telemetry;
 using OpenChatAgents.Infrastructure.VectorStore;
@@ -89,6 +91,9 @@ builder.Services.AddScoped<IKbDocumentRepository, KbDocumentRepository>();
 builder.Services.AddScoped<IMcpServerRepository, McpServerRepository>();
 builder.Services.AddScoped<IConsumerApplicationRepository, ConsumerApplicationRepository>();
 builder.Services.AddScoped<ISkillRepository, SkillRepository>();
+builder.Services.AddScoped<ISkillSourceRepository, SkillSourceRepository>();
+builder.Services.AddMemoryCache();
+builder.Services.AddSingleton<IRemoteSkillFetcher, GitHubSkillFetcher>();
 
 // Application services (casos de uso)
 builder.Services.AddScoped<AgentService>();
@@ -101,6 +106,7 @@ builder.Services.AddScoped<KbRetrievalService>();
 builder.Services.AddScoped<McpServerService>();
 builder.Services.AddScoped<ConsumerApplicationService>();
 builder.Services.AddScoped<SkillService>();
+builder.Services.AddScoped<SkillSourceService>();
 
 // Infrastructure (implementações concretas das portas do Domain)
 // IChatAgentFactory/IMcpToolFactory são Scoped (não Singleton) porque, transitivamente, dependem
@@ -118,6 +124,9 @@ builder.Services.AddSingleton<ISecretProtector, DataProtectionSecretProtector>()
 // Ferramentas embutidas (rodam nativas no mesmo processo, mas aparecem como "servidor MCP" na UI)
 builder.Services.AddSingleton<IBuiltInToolProvider, FilesystemToolProvider>();
 builder.Services.AddSingleton<IBuiltInToolProvider, DateTimeToolProvider>();
+builder.Services.AddSingleton<IBuiltInToolProvider, GenerativeUiToolProvider>();
+builder.Services.AddSingleton<IBuiltInToolProvider, WebSearchToolProvider>();
+builder.Services.AddSingleton<IWebSearchClient, SearxngWebSearchClient>();
 builder.Services.AddScoped<IBuiltInToolProvider, SkillCreatorToolProvider>();
 
 builder.Services.AddDataProtection()
@@ -141,6 +150,12 @@ builder.Services.AddCors(options =>
 });
 
 var app = builder.Build();
+
+// A busca web usa um endereço fixo de configuração; um valor inválido deve falhar já na partida,
+// e não no primeiro chat que carregar a ferramenta.
+var webSearchUrl = app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<AppOptions>>().Value.WebSearch.BaseUrl;
+if (!Uri.TryCreate(webSearchUrl, UriKind.Absolute, out var webSearchUri) || webSearchUri.Scheme is not ("http" or "https"))
+    throw new InvalidOperationException($"AppSettings:WebSearch:BaseUrl inválido: '{webSearchUrl}' (use uma URL http/https).");
 
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())

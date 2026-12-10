@@ -14,6 +14,8 @@ public class McpServerService(IMcpServerRepository repo, ISecretProtector secret
         ("Sistema de arquivos", "filesystem", "Ler e escrever arquivos numa pasta permitida do servidor."),
         ("Data e hora", "datetime", "Consultar data/hora atual e converter entre fusos horários."),
         ("Criador de skills", "skill-creator", "Criar uma nova skill (instrução reutilizável) a partir do pedido do usuário no chat."),
+        ("Busca na web", "web-search", "Buscar na web resultados atuais (título, link e trecho) para o agente usar em respostas e cards."),
+        ("Interface gerada", "generative-ui", "Mostrar cards e tabelas no chat em vez de texto (o modelo escolhe o componente)."),
     ];
 
     /// <summary>Idempotent — upserts the built-in McpServer rows by BuiltInKey. Safe to call on every startup.</summary>

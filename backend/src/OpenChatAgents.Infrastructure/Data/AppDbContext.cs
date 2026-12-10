@@ -18,6 +18,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<ConsumerApplication> ConsumerApplications => Set<ConsumerApplication>();
     public DbSet<Skill> Skills => Set<Skill>();
     public DbSet<AgentSkill> AgentSkills => Set<AgentSkill>();
+    public DbSet<SkillSource> SkillSources => Set<SkillSource>();
     public DbSet<AgentSubAgent> AgentSubAgents => Set<AgentSubAgent>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -61,6 +62,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             entity.Property(m => m.Role).HasMaxLength(20).IsRequired();
             entity.Property(m => m.Content).IsRequired();
             entity.Property(m => m.CreatedAt).HasDefaultValueSql("now()");
+            entity.Property(m => m.UsedSkillNames).HasColumnType("text[]").HasDefaultValueSql("'{}'").IsRequired();
 
             entity.HasOne(m => m.Session)
                 .WithMany(s => s.Messages)
@@ -205,8 +207,25 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             entity.HasIndex(s => s.Name).IsUnique();
             entity.Property(s => s.Description).IsRequired();
             entity.Property(s => s.Content).IsRequired();
+            entity.Property(s => s.SourceUrl).HasMaxLength(2048);
+            entity.Property(s => s.IsImported).HasDefaultValue(false);
             entity.Property(s => s.CreatedAt).HasDefaultValueSql("now()");
             entity.Property(s => s.UpdatedAt).HasDefaultValueSql("now()");
+
+            entity.HasOne(s => s.CreatedByUser)
+                .WithMany()
+                .HasForeignKey(s => s.CreatedByUserId)
+                .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<SkillSource>(entity =>
+        {
+            entity.ToTable("skill_sources");
+            entity.HasKey(s => s.Id);
+            entity.Property(s => s.Name).HasMaxLength(255).IsRequired();
+            entity.Property(s => s.RepoUrl).HasMaxLength(2048).IsRequired();
+            entity.HasIndex(s => s.RepoUrl).IsUnique();
+            entity.Property(s => s.CreatedAt).HasDefaultValueSql("now()");
 
             entity.HasOne(s => s.CreatedByUser)
                 .WithMany()

@@ -18,7 +18,12 @@ public class SessionRepository(AppDbContext db) : ISessionRepository
     public Task<Session?> GetByIdAsync(Guid id) =>
         db.Sessions
             .Include(s => s.Agent).ThenInclude(a => a!.KnowledgeBaseLinks).ThenInclude(l => l.KnowledgeBase)
+            .Include(s => s.Agent).ThenInclude(a => a!.McpServerLinks).ThenInclude(l => l.McpServer)
+            .Include(s => s.Agent).ThenInclude(a => a!.SkillLinks).ThenInclude(l => l.Skill)
+            .Include(s => s.Agent).ThenInclude(a => a!.SubAgentLinks).ThenInclude(l => l.SubAgent).ThenInclude(sa => sa!.McpServerLinks).ThenInclude(l => l.McpServer)
+            .Include(s => s.Agent).ThenInclude(a => a!.SubAgentLinks).ThenInclude(l => l.SubAgent).ThenInclude(sa => sa!.SkillLinks).ThenInclude(l => l.Skill)
             .Include(s => s.Messages)
+            .AsSplitQuery()
             .FirstOrDefaultAsync(s => s.Id == id);
 
     public Task<List<Session>> ListAllAsync() =>

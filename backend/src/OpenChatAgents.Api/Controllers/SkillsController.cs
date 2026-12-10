@@ -34,6 +34,24 @@ public class SkillsController(SkillService service) : ControllerBase
         return Ok(SkillResponse.FromEntity(skill));
     }
 
+    [HttpPost("import/preview")]
+    public async Task<ActionResult<SkillImportPreview>> PreviewImport([FromBody] SkillImportRequest payload) =>
+        Ok(await service.PreviewImportAsync(payload.Url));
+
+    [HttpPost("import")]
+    public async Task<ActionResult<SkillResponse>> Import([FromBody] SkillImportRequest payload)
+    {
+        var skill = await service.ImportAsync(payload, CurrentUserId());
+        return StatusCode(StatusCodes.Status201Created, SkillResponse.FromEntity(skill));
+    }
+
+    [HttpGet("{skillId:guid}/download")]
+    public async Task<IActionResult> Download(Guid skillId)
+    {
+        var markdown = await service.ExportAsync(skillId);
+        return File(System.Text.Encoding.UTF8.GetBytes(markdown), "text/markdown; charset=utf-8", "SKILL.md");
+    }
+
     [HttpPut("{skillId:guid}")]
     public async Task<ActionResult<SkillResponse>> Update(Guid skillId, [FromBody] SkillUpdate payload)
     {

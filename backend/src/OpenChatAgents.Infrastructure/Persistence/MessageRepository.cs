@@ -7,7 +7,7 @@ namespace OpenChatAgents.Infrastructure.Persistence;
 
 public class MessageRepository(AppDbContext db) : IMessageRepository
 {
-    public async Task<Message> CreateAsync(Guid sessionId, string role, string content, string? imageObjectKey = null, string? imageContentType = null)
+    public async Task<Message> CreateAsync(Guid sessionId, string role, string content, string? imageObjectKey = null, string? imageContentType = null, IReadOnlyList<string>? usedSkillNames = null)
     {
         var message = new Message
         {
@@ -16,6 +16,7 @@ public class MessageRepository(AppDbContext db) : IMessageRepository
             Content = content,
             ImageObjectKey = imageObjectKey,
             ImageContentType = imageContentType,
+            UsedSkillNames = usedSkillNames is null ? [] : [.. usedSkillNames],
         };
         db.Messages.Add(message);
         await db.SaveChangesAsync();

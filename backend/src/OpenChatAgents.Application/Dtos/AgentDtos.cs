@@ -72,6 +72,7 @@ public class AgentMcpServerSummary
     public Guid Id { get; set; }
     public string Name { get; set; } = string.Empty;
     public string Kind { get; set; } = string.Empty;
+    public string? BuiltInKey { get; set; }
 }
 
 public class AgentSubAgentSummary
@@ -84,6 +85,7 @@ public class AgentSkillSummary
 {
     public Guid Id { get; set; }
     public string Name { get; set; } = string.Empty;
+    public bool IsImported { get; set; }
 }
 
 public class AgentResponse
@@ -118,13 +120,13 @@ public class AgentResponse
             .Select(l => new AgentKnowledgeBaseSummary { Id = l.KnowledgeBase!.Id, Name = l.KnowledgeBase.Name })],
         McpServers = [.. agent.McpServerLinks
             .Where(l => l.McpServer is not null)
-            .Select(l => new AgentMcpServerSummary { Id = l.McpServer!.Id, Name = l.McpServer.Name, Kind = l.McpServer.Kind })],
+            .Select(l => new AgentMcpServerSummary { Id = l.McpServer!.Id, Name = l.McpServer.Name, Kind = l.McpServer.Kind, BuiltInKey = l.McpServer.BuiltInKey })],
         SubAgents = [.. agent.SubAgentLinks
             .Where(l => l.SubAgent is not null)
             .Select(l => new AgentSubAgentSummary { Id = l.SubAgent!.Id, Name = l.SubAgent.Name })],
         Skills = [.. agent.SkillLinks
             .Where(l => l.Skill is not null)
-            .Select(l => new AgentSkillSummary { Id = l.Skill!.Id, Name = l.Skill.Name })],
+            .Select(l => new AgentSkillSummary { Id = l.Skill!.Id, Name = l.Skill.Name, IsImported = l.Skill.IsImported })],
         CreatedAt = agent.CreatedAt,
         UpdatedAt = agent.UpdatedAt,
     };

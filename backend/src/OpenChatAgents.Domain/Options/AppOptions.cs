@@ -16,6 +16,8 @@ public class AppOptions
     public Argon2Options Argon2 { get; set; } = new();
     public TelemetryOptions Telemetry { get; set; } = new();
     public FilesystemOptions Filesystem { get; set; } = new();
+    public SkillSourcesOptions SkillSources { get; set; } = new();
+    public WebSearchOptions WebSearch { get; set; } = new();
 }
 
 public class AwsOptions
@@ -87,4 +89,28 @@ public class FilesystemOptions
 {
     /// <summary>Sandbox root for the built-in filesystem MCP tool — no path outside this root is ever reachable.</summary>
     public string RootPath { get; set; } = "/agent-files";
+}
+
+public class SkillSourcesOptions
+{
+    /// <summary>Optional GitHub token; sent only to api.github.com to raise the rate limit.</summary>
+    public string? GitHubToken { get; set; }
+    /// <summary>How long a source listing is served from cache without calling GitHub.</summary>
+    public int CacheMinutes { get; set; } = 10;
+    /// <summary>Max accepted size of one remote SKILL.md.</summary>
+    public int MaxFileBytes { get; set; } = 100 * 1024;
+    /// <summary>Max skills read from one source listing.</summary>
+    public int MaxSkillsPerSource { get; set; } = 50;
+}
+
+public class WebSearchOptions
+{
+    /// <summary>SearXNG base URL. Settings only — never influenced by a model or a user.</summary>
+    public string BaseUrl { get; set; } = "http://searxng:8080";
+    /// <summary>Max results the tool returns (hard ceiling 10).</summary>
+    public int MaxResults { get; set; } = 6;
+    public int TimeoutSeconds { get; set; } = 8;
+    public string Language { get; set; } = "pt-BR";
+    /// <summary>Max accepted size of one provider response.</summary>
+    public int MaxResponseBytes { get; set; } = 512 * 1024;
 }
