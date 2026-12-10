@@ -5,6 +5,11 @@ import {
   Alert,
   Box,
   Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogContentText,
+  DialogTitle,
   MenuItem,
   Slider,
   Stack,
@@ -13,7 +18,7 @@ import {
   ToggleButtonGroup,
   Typography,
 } from "@mui/material";
-import { agentApi, modelsApi } from "@/services/api";
+import { agentApi, mcpServerApi, modelsApi, skillApi } from "@/services/api";
 import { AgentMultiSelect } from "@/components/agent/AgentMultiSelect";
 import { KbMultiSelect } from "@/components/knowledge-base/KbMultiSelect";
 import { McpServerMultiSelect } from "@/components/mcp-server/McpServerMultiSelect";
@@ -62,6 +67,7 @@ export function AgentForm({ agent, onSaved, onCancel }: Props) {
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [riskWarning, setRiskWarning] = useState<string[] | null>(null);
 
   async function fetchModels(provider: LLMProvider, keepModel = false) {
     setLoadingModels(true);
@@ -101,8 +107,20 @@ export function AgentForm({ agent, onSaved, onCancel }: Props) {
     fetchModels(provider);
   }
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  /** Imported (third-party) skills combined with the filesystem tool or an external MCP server need explicit consent. */
+  async function findRisk(): Promise<string[] | null> {
+    if (form.skill_ids.length === 0 || form.mcp_server_ids.length === 0) return null;
+    const [skills, servers] = await Promise.all([skillApi.list(), mcpServerApi.list()]);
+    const imported = skills.skills.filter((s) => form.skill_ids.includes(s.id) && s.is_imported);
+    if (imported.length === 0) return null;
+    const risky = servers.mcp_servers.filter(
+      (m) => form.mcp_server_ids.includes(m.id) && (m.kind === "external" || m.built_in_key === "filesystem")
+    );
+    if (risky.length === 0) return null;
+    return [imported.map((s) => s.name).join(", "), risky.map((m) => m.name).join(", ")];
+  }
+
+  async function save() {
     setSubmitting(true);
     setError(null);
     try {
@@ -113,6 +131,21 @@ export function AgentForm({ agent, onSaved, onCancel }: Props) {
     } finally {
       setSubmitting(false);
     }
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    try {
+      const risk = await findRisk();
+      if (risk) {
+        setRiskWarning(risk);
+        return;
+      }
+    } catch {
+      // if the check itself fails, don't block saving; the server does not enforce this consent
+    }
+    await save();
   }
 
   function set<K extends keyof AgentCreate>(key: K, value: AgentCreate[K]) {
@@ -254,6 +287,33 @@ export function AgentForm({ agent, onSaved, onCancel }: Props) {
           </Button>
         </Stack>
       </Stack>
+
+      <Dialog open={!!riskWarning} onClose={() => setRiskWarning(null)}>
+        <DialogTitle>Skill importada com ferramentas poderosas</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            Este agente combina a(s) skill(s) importada(s) <strong>{riskWarning?.[0]}</strong>, escritas por
+            terceiros e injetadas no prompt, com as ferramentas <strong>{riskWarning?.[1]}</strong> (acesso a
+            arquivos ou a serviços externos). Instruções maliciosas numa skill podem levar o agente a usar essas
+            ferramentas de forma indevida. Salvar mesmo assim?
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button color="inherit" onClick={() => setRiskWarning(null)}>
+            Voltar
+          </Button>
+          <Button
+            color="warning"
+            variant="contained"
+            onClick={() => {
+              setRiskWarning(null);
+              void save();
+            }}
+          >
+            Salvar mesmo assim
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 }

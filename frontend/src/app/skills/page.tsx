@@ -5,6 +5,8 @@ import Link from "next/link";
 import {
   Alert,
   Box,
+  Button,
+  Chip,
   Divider,
   Drawer,
   Fab,
@@ -23,9 +25,12 @@ import AddIcon from "@mui/icons-material/Add";
 import DeleteIcon from "@mui/icons-material/Delete";
 import EditIcon from "@mui/icons-material/Edit";
 import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome";
+import DownloadIcon from "@mui/icons-material/Download";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { AuthGuard } from "@/components/auth/AuthGuard";
+import { AuthGuard, useCurrentUser } from "@/components/auth/AuthGuard";
+import { ImportSkillDialog } from "@/components/skill/ImportSkillDialog";
+import { SkillCatalogDialog } from "@/components/skill/SkillCatalogDialog";
 import { SkillModal } from "@/components/skill/SkillModal";
 import { skillApi } from "@/services/api";
 import type { Skill } from "@/types";
@@ -39,6 +44,9 @@ function SkillsContent() {
   const [showModal, setShowModal] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [showImport, setShowImport] = useState(false);
+  const [showCatalog, setShowCatalog] = useState(false);
+  const currentUser = useCurrentUser();
 
   async function load() {
     const res = await skillApi.list();
@@ -97,6 +105,7 @@ function SkillsContent() {
           dense
           sx={{ flex: 1, overflowY: "auto" }}
           subheader={
+            <Box>
             <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", px: 2, py: 1 }}>
               <Typography variant="caption" sx={{ fontWeight: 600, color: "text.secondary" }}>
                 SKILLS
@@ -104,6 +113,15 @@ function SkillsContent() {
               <IconButton size="small" onClick={() => setShowModal(true)} title="Nova skill">
                 <AddIcon fontSize="small" />
               </IconButton>
+            </Box>
+            <Box sx={{ display: "flex", gap: 1, px: 2, pb: 1 }}>
+              <Button size="small" variant="outlined" onClick={() => setShowImport(true)}>
+                Importar URL
+              </Button>
+              <Button size="small" variant="outlined" onClick={() => setShowCatalog(true)}>
+                Catálogo
+              </Button>
+            </Box>
             </Box>
           }
         >
@@ -122,7 +140,12 @@ function SkillsContent() {
                   <AutoAwesomeIcon fontSize="small" color="success" />
                 </ListItemAvatar>
                 <ListItemText
-                  primary={skill.name}
+                  primary={
+                    <Box component="span" sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
+                      <Box component="span" sx={{ overflow: "hidden", textOverflow: "ellipsis" }}>{skill.name}</Box>
+                      {skill.is_imported && <Chip label="importada" size="small" color="warning" sx={{ height: 16, fontSize: 10 }} />}
+                    </Box>
+                  }
                   secondary={skill.created_by?.username}
                   slotProps={{
                     primary: { noWrap: true, sx: { fontSize: 13, fontWeight: 500 } },
@@ -168,16 +191,35 @@ function SkillsContent() {
           <Paper variant="outlined" sx={{ p: 3, maxWidth: 800 }}>
             <Box sx={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", mb: 1 }}>
               <Box>
-                <Typography variant="h6">{active.name}</Typography>
+                <Typography variant="h6" sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                  {active.name}
+                  {active.is_imported && <Chip label="importada" size="small" color="warning" />}
+                </Typography>
+                {active.is_imported && active.source_url && (
+                  <Typography variant="caption" color="text.secondary" sx={{ display: "block", wordBreak: "break-all" }}>
+                    Origem: {active.source_url}
+                  </Typography>
+                )}
                 {active.description && (
                   <Typography variant="body2" color="text.secondary">
                     {active.description}
                   </Typography>
                 )}
               </Box>
-              <IconButton size="small" onClick={() => setEditing(active)} title="Editar skill">
-                <EditIcon fontSize="small" />
-              </IconButton>
+              <Box sx={{ display: "flex" }}>
+                <IconButton
+                  size="small"
+                  title="Baixar SKILL.md"
+                  onClick={() =>
+                    skillApi.download(active.id, active.name).catch((e) => setError(e instanceof Error ? e.message : "Erro ao baixar."))
+                  }
+                >
+                  <DownloadIcon fontSize="small" />
+                </IconButton>
+                <IconButton size="small" onClick={() => setEditing(active)} title="Editar skill">
+                  <EditIcon fontSize="small" />
+                </IconButton>
+              </Box>
             </Box>
             <Divider sx={{ my: 2 }} />
             <Box sx={{ fontSize: 14, lineHeight: 1.6, "& pre": { overflowX: "auto" } }}>
@@ -197,6 +239,27 @@ function SkillsContent() {
           </Paper>
         )}
       </Box>
+
+      {showImport && (
+        <ImportSkillDialog
+          onClose={() => setShowImport(false)}
+          onImported={(skill) => {
+            setShowImport(false);
+            handleSaved(skill);
+          }}
+        />
+      )}
+
+      {showCatalog && (
+        <SkillCatalogDialog
+          isAdmin={!!currentUser?.is_admin}
+          onClose={() => setShowCatalog(false)}
+          onImported={(skill) => {
+            setShowCatalog(false);
+            handleSaved(skill);
+          }}
+        />
+      )}
 
       {(showModal || editing) && (
         <SkillModal

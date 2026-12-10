@@ -30,7 +30,7 @@ export function SkillMultiSelect({ value, onChange }: Props) {
       loading={loading}
       options={options}
       value={selected}
-      getOptionLabel={(skill) => skill.name}
+      getOptionLabel={(skill) => (skill.is_imported ? `${skill.name} (importada)` : skill.name)}
       isOptionEqualToValue={(a, b) => a.id === b.id}
       onChange={(_, newValue) => onChange(newValue.map((skill) => skill.id))}
       noOptionsText="Nenhuma skill criada ainda."
@@ -41,10 +41,10 @@ export function SkillMultiSelect({ value, onChange }: Props) {
             <Chip
               {...itemProps}
               key={key}
-              label={skill.name}
+              label={skill.is_imported ? `${skill.name} (importada)` : skill.name}
               size="small"
               icon={<AutoAwesomeIcon />}
-              color="success"
+              color={skill.is_imported ? "warning" : "success"}
               variant="outlined"
             />
           );

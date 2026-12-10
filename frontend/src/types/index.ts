@@ -85,6 +85,7 @@ export interface AgentMcpServerSummary {
   id: string;
   name: string;
   kind: McpServerKind;
+  built_in_key: string | null;
 }
 
 export interface AgentSubAgentSummary {
@@ -95,6 +96,7 @@ export interface AgentSubAgentSummary {
 export interface AgentSkillSummary {
   id: string;
   name: string;
+  is_imported: boolean;
 }
 
 export interface Agent {
@@ -164,6 +166,8 @@ export interface Skill {
   name: string;
   description: string;
   content: string;
+  is_imported: boolean;
+  source_url: string | null;
   created_by: User | null;
   created_at: string;
   updated_at: string;
@@ -236,6 +240,7 @@ export interface Message {
   role: "user" | "assistant";
   content: string;
   image_url: string | null;
+  skills: string[];
   created_at: string;
 }
 
@@ -247,4 +252,71 @@ export interface ChatHistoryResponse {
 export interface SessionListResponse {
   sessions: Session[];
   total: number;
+}
+
+/** Eventos do protocolo AG-UI que o chat consome; qualquer outro tipo é ignorado. */
+export interface AguiEvent {
+  type: string;
+  messageId?: string;
+  delta?: string;
+  toolCallId?: string;
+  toolCallName?: string;
+  content?: string;
+  name?: string;
+  value?: unknown;
+  message?: string;
+}
+
+export type ToolStatus = "running" | "done" | "error";
+
+export interface ToolPart {
+  kind: "tool";
+  id: string;
+  name: string;
+  args: string;
+  result?: string;
+  status: ToolStatus;
+}
+
+export interface TextPart {
+  kind: "text";
+  id: string;
+  text: string;
+}
+
+export type TurnPart = TextPart | ToolPart;
+
+export interface SkillImportPreview {
+  name: string;
+  description: string;
+  content: string;
+  source_url: string;
+  has_bundled_files: boolean;
+  bundled_files_notice: string | null;
+  name_conflict: boolean;
+}
+
+export interface SkillSource {
+  id: string;
+  name: string;
+  repo_url: string;
+  created_at: string;
+}
+
+export interface SkillSourceListResponse {
+  sources: SkillSource[];
+  total: number;
+}
+
+export interface CatalogSkill {
+  folder: string;
+  name: string;
+  description: string;
+  url: string;
+}
+
+export interface CatalogResponse {
+  skills: CatalogSkill[];
+  total: number;
+  outdated: boolean;
 }

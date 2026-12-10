@@ -1,5 +1,6 @@
 import type {
   Agent,
+  AguiEvent,
   AgentCreate,
   AgentListResponse,
   ChatHistoryResponse,
@@ -19,9 +20,13 @@ import type {
   ModelsResponse,
   Session,
   SessionListResponse,
+  CatalogResponse,
   Skill,
   SkillCreate,
+  SkillImportPreview,
   SkillListResponse,
+  SkillSource,
+  SkillSourceListResponse,
   User,
   UserCreate,
   UserListResponse,
@@ -182,6 +187,36 @@ export const skillApi = {
   get: (id: string) => request<Skill>(`/skills/${id}`),
 
   delete: (id: string) => request<void>(`/skills/${id}`, { method: "DELETE" }),
+
+  /** Download goes through fetch + blob (a plain link cannot carry the Authorization header). */
+  download: async (id: string, fallbackName: string) => {
+    const res = await fetch(`${API}/skills/${id}/download`, { headers: authHeaders() });
+    if (!res.ok) throw new Error("Não foi possível baixar a skill.");
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "SKILL.md";
+    a.title = fallbackName;
+    a.click();
+    URL.revokeObjectURL(url);
+  },
+
+  previewImport: (url: string) =>
+    request<SkillImportPreview>("/skills/import/preview", { method: "POST", body: JSON.stringify({ url }) }),
+
+  import: (url: string, name?: string) =>
+    request<Skill>("/skills/import", { method: "POST", body: JSON.stringify({ url, name: name || undefined }) }),
+};
+
+export const skillSourceApi = {
+  list: () => request<SkillSourceListResponse>("/skill-sources"),
+
+  create: (repo_url: string, name?: string) =>
+    request<SkillSource>("/skill-sources", { method: "POST", body: JSON.stringify({ repo_url, name: name || undefined }) }),
+
+  delete: (id: string) => request<void>(`/skill-sources/${id}`, { method: "DELETE" }),
+
+  skills: (id: string) => request<CatalogResponse>(`/skill-sources/${id}/skills`),
 };
 
 export const consumerApplicationApi = {
@@ -196,10 +231,14 @@ export const consumerApplicationApi = {
   delete: (id: string) => request<void>(`/consumer-applications/${id}`, { method: "DELETE" }),
 };
 
-interface StreamCallbacks {
+export interface StreamCallbacks {
   onUserMessage: (msg: Message) => void;
-  onChunk: (chunk: string) => void;
+  onTextDelta: (messageId: string, delta: string) => void;
+  onToolStart: (id: string, name: string) => void;
+  onToolArgs: (id: string, delta: string) => void;
+  onToolResult: (id: string, content: string) => void;
   onDone: (msg: Message) => void;
+  onRunError: (message: string) => void;
 }
 
 export interface ChatImageAttachment {
@@ -207,16 +246,50 @@ export interface ChatImageAttachment {
   contentType: string;
 }
 
+function dispatchAguiEvent(evt: AguiEvent, cb: StreamCallbacks) {
+  switch (evt.type) {
+    case "TEXT_MESSAGE_CONTENT":
+      if (evt.messageId && evt.delta) cb.onTextDelta(evt.messageId, evt.delta);
+      break;
+    case "TOOL_CALL_START":
+      if (evt.toolCallId) cb.onToolStart(evt.toolCallId, evt.toolCallName ?? "tool");
+      break;
+    case "TOOL_CALL_ARGS":
+      if (evt.toolCallId && evt.delta) cb.onToolArgs(evt.toolCallId, evt.delta);
+      break;
+    case "TOOL_CALL_RESULT":
+      if (evt.toolCallId) cb.onToolResult(evt.toolCallId, evt.content ?? "");
+      break;
+    case "RUN_ERROR":
+      cb.onRunError(evt.message ?? "Erro durante a resposta.");
+      break;
+    case "CUSTOM":
+      if (evt.name === "user_message_stored") cb.onUserMessage(evt.value as Message);
+      else if (evt.name === "assistant_message_stored") cb.onDone(evt.value as Message);
+      break;
+  }
+}
+
 export const chatApi = {
-  stream: async (session_id: string, message: string, callbacks: StreamCallbacks, image?: ChatImageAttachment) => {
-    const res = await fetch(`${API}/chat/stream`, {
+  stream: async (session_id: string, message: string, callbacks: StreamCallbacks, image?: ChatImageAttachment, skillIds?: string[]) => {
+    const content = image
+      ? [
+          { type: "text", text: message },
+          { type: "image", source: { type: "data", value: image.base64, mimeType: image.contentType } },
+        ]
+      : message;
+
+    const res = await fetch(`${API}/chat/agui`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...authHeaders() },
       body: JSON.stringify({
-        session_id,
-        message,
-        image_base64: image?.base64 ?? null,
-        image_content_type: image?.contentType ?? null,
+        threadId: session_id,
+        runId: crypto.randomUUID(),
+        messages: [{ id: crypto.randomUUID(), role: "user", content }],
+        state: {},
+        tools: [],
+        context: [],
+        forwardedProps: skillIds && skillIds.length > 0 ? { skillIds } : {},
       }),
     });
 
@@ -238,21 +311,18 @@ export const chatApi = {
       buffer = blocks.pop() ?? "";
 
       for (const block of blocks) {
-        const lines = block.split("\n");
-        let event = "";
-        let data = "";
-
-        for (const line of lines) {
-          if (line.startsWith("event: ")) event = line.slice(7).trim();
-          else if (line.startsWith("data: ")) data = line.slice(6).trim();
-        }
-
+        const data = block
+          .split("\n")
+          .filter((line) => line.startsWith("data:"))
+          .map((line) => line.slice(5).trim())
+          .join("");
         if (!data) continue;
-        const payload = JSON.parse(data) as Record<string, unknown>;
 
-        if (event === "user_message") callbacks.onUserMessage(payload as unknown as Message);
-        else if (event === "chunk") callbacks.onChunk(payload.content as string);
-        else if (event === "done") callbacks.onDone(payload as unknown as Message);
+        try {
+          dispatchAguiEvent(JSON.parse(data) as AguiEvent, callbacks);
+        } catch {
+          // evento malformado não deve derrubar o stream inteiro
+        }
       }
     }
   },
